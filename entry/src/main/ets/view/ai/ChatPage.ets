@@ -3,6 +3,7 @@ import { AiApi } from '../../api/Api';
 import { Http } from '../../api/HttpClient';
 import { AiMessageVo, ChatReq } from '../../model/Models';
 import { Const } from '../../constants/Const';
+import { AiListDataSource } from './AiListDataSource';
 
 interface ChatMsg {
   role: string;
@@ -20,7 +21,7 @@ interface ChatRouteParams {
 struct ChatPage {
   @StorageProp('themePrimary') themePrimary: string = '#D98E73';
   @StorageProp('themePrimaryLight') themePrimaryLight: string = '#F3ECE1';
-  @State private messages: ChatMsg[] = [];
+  private readonly messages: AiListDataSource<ChatMsg> = new AiListDataSource<ChatMsg>();
   @State private input: string = '';
   @State private streaming: boolean = false;
   @State private title: string = 'AI 助手';
@@ -53,12 +54,13 @@ struct ChatPage {
   async loadHistory(): Promise<void> {
     try {
       const list = await AiApi.messages(this.sessionId);
-      this.messages = list.map((item: AiMessageVo): ChatMsg => {
+      const messages: ChatMsg[] = list.map((item: AiMessageVo): ChatMsg => {
         return { role: item.role, content: item.content };
       });
-      if (this.messages.length === 0) {
-        this.messages = [{ role: 'assistant', content: this.welcome() }];
+      if (messages.length === 0) {
+        messages.push({ role: 'assistant', content: this.welcome() });
       }
+      this.messages.reload(messages);
       this.scrollEnd(80);
     } catch (e) {
       const err = e as Error;
@@ -87,9 +89,9 @@ struct ChatPage {
       this.flushTimer = null;
       return;
     }
-    this.messages[this.streamingIndex].content += this.pendingDelta;
+    const message: ChatMsg = this.messages.getData(this.streamingIndex);
+    this.messages.update(this.streamingIndex, { role: message.role, content: message.content + this.pendingDelta });
     this.pendingDelta = '';
-    this.messages = this.messages.slice();
     this.flushTimer = null;
     this.scrollEnd(20);
   }
@@ -127,11 +129,9 @@ struct ChatPage {
     }
 
     this.input = '';
-    this.messages = this.messages.concat([
-      { role: 'user', content: text },
-      { role: 'assistant', content: '' }
-    ]);
-    this.streamingIndex = this.messages.length - 1;
+    this.messages.append({ role: 'user', content: text });
+    this.streamingIndex = this.messages.totalCount();
+    this.messages.append({ role: 'assistant', content: '' });
     this.streaming = true;
     this.scrollEnd();
 
@@ -145,9 +145,8 @@ struct ChatPage {
       },
       (): void => {
         this.flushDelta();
-        if (this.streamingIndex >= 0 && !this.messages[this.streamingIndex].content) {
-          this.messages[this.streamingIndex].content = '暂时没有收到回复，请稍后再试。';
-          this.messages = this.messages.slice();
+        if (this.streamingIndex >= 0 && !this.messages.getData(this.streamingIndex).content) {
+          this.messages.update(this.streamingIndex, { role: 'assistant', content: '暂时没有收到回复，请稍后再试。' });
         }
         this.streaming = false;
         this.streamingIndex = -1;
@@ -157,8 +156,7 @@ struct ChatPage {
       (e: Error): void => {
         this.flushDelta();
         if (this.streamingIndex >= 0) {
-          this.messages[this.streamingIndex].content = `出错了：${e.message}`;
-          this.messages = this.messages.slice();
+          this.messages.update(this.streamingIndex, { role: 'assistant', content: `出错了：${e.message}` });
         }
         this.streaming = false;
         this.streamingIndex = -1;
@@ -292,7 +290,7 @@ struct ChatPage {
       this.NavBar()
 
       List({ space: 14, scroller: this.listScroller }) {
-        ForEach(
+        LazyForEach(
           this.messages,
           (message: ChatMsg, index: number) => {
             ListItem() {

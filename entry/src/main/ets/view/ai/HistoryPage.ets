@@ -3,6 +3,7 @@ import { AiApi } from '../../api/Api';
 import { Const } from '../../constants/Const';
 import { AiSessionVo } from '../../model/Models';
 import { TimeUtil } from '../../utils/TimeUtil';
+import { AiListDataSource } from './AiListDataSource';
 
 interface FilterItem {
   key: string;
@@ -13,7 +14,8 @@ interface FilterItem {
 @Component
 struct HistoryPage {
   @StorageProp('themePrimary') themePrimary: string = '#D98E73';
-  @State private list: AiSessionVo[] = [];
+  private readonly list: AiListDataSource<AiSessionVo> = new AiListDataSource<AiSessionVo>();
+  @State private empty: boolean = true;
   @State private filter: string = '';
 
   private readonly filters: FilterItem[] = [
@@ -29,7 +31,9 @@ struct HistoryPage {
 
   async load(): Promise<void> {
     try {
-      this.list = await AiApi.sessions(this.filter || undefined);
+      const sessions: AiSessionVo[] = await AiApi.sessions(this.filter || undefined);
+      this.list.reload(sessions);
+      this.empty = sessions.length === 0;
     } catch (e) {}
   }
 
@@ -160,13 +164,13 @@ struct HistoryPage {
       this.FilterBar()
 
       List({ space: 0 }) {
-        ForEach(this.list, (session: AiSessionVo) => {
+        LazyForEach(this.list, (session: AiSessionVo) => {
           ListItem() {
             this.SessionItem(session)
           }
         }, (session: AiSessionVo) => session.id.toString())
 
-        if (this.list.length === 0) {
+        if (this.empty) {
           ListItem() {
             Text('暂无历史会话')
               .fontSize(13)
